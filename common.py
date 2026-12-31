@@ -1,0 +1,26 @@
+import json, os, time, urllib.request, urllib.error
+
+MODEL = os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite")
+
+def post(url, data, headers=None):
+    req = urllib.request.Request(url, json.dumps(data).encode(),
+                                 {"Content-Type": "application/json", **(headers or {})})
+    with urllib.request.urlopen(req, timeout=120) as r:
+        return json.load(r)
+
+def ask(prompt, as_json=False):
+    body = {"contents": [{"parts": [{"text": prompt}]}]}
+    if as_json:
+        body["generationConfig"] = {"responseMimeType": "application/json"}
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{MODEL}:generateContent"
+    for attempt in range(3):
+        try:
+            r = post(url, body, {"x-goog-api-key": os.environ["GEMINI_API_KEY"]})
+            return r["candidates"][0]["content"]["parts"][0]["text"]
+        except urllib.error.HTTPError as e:
+            if e.code not in (429, 500, 503) or attempt == 2:
+                raise
+            time.sleep(30)
+
+def telegram(method, data):
+    return post(f"https://api.telegram.org/bot{os.environ['TELEGRAM_TOKEN']}/{method}", data)

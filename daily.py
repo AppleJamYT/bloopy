@@ -1,4 +1,4 @@
-import datetime, hashlib, json, os, re, time
+import datetime, hashlib, itertools, json, os, re, time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from common import ask, telegram
 from posts import find
@@ -6,12 +6,15 @@ from prefs import BRANDS, CITIES, EXPORT, TYPE_NAMES, brand_tier, city_rank, ord
 
 TERMS = ["contour designer", "lingerie designer", "innerwear designer", "apparel designer",
          "womenswear designer", "kidswear designer", "fashion designer", "textile designer",
-         "assistant fashion designer", "junior fashion designer", "design assistant"]
+         "assistant fashion designer", "junior fashion designer", "design assistant",
+         "assistant designer womenswear", "junior designer couture", "junior designer contemporary Indian wear",
+         "fashion design intern", "womenswear design intern", "designer label studio assistant",
+         "fashion atelier assistant designer"]
 PLACES = [f"{city}, India" for city, _ in CITIES] + ["India"]
 SITES = ["linkedin", "indeed", "naukri", "glassdoor", "google"]
 MIN_PAY, CURRENT_PAY = 30000, 50000
 MAX_REVIEWS = 150
-SKIP = r"\b(interior|industrial|engineer\w*|trainer|faculty|lecturer|mechanical|civil|jewel\w*|furniture|graphic|ui|ux|architect\w*|trainee|head|director)\b"
+SKIP = r"\b(interior|industrial|engineer\w*|trainer|consultant|faculty|lecturer|mechanical|civil|jewel\w*|furniture|graphic|ui|ux|architect\w*|trainee|head|director)\b"
 
 def text(v):
     return "" if v is None or v != v else str(v)
@@ -26,6 +29,12 @@ def monthly(job):
 
 def job_key(title, company, location):
     return hashlib.sha1(f"{title}|{company}|{location}".lower().encode()).hexdigest()[:12]
+
+def check_blocked(df):
+    """The library reports a blocked site on the result instead of raising."""
+    blocked = getattr(df, "attrs", {}).get("errors", {})
+    if blocked:
+        raise RuntimeError("; ".join(str(v) for v in blocked.values()))
 
 def brand_site(site):
     """Searches one job site for each favourite brand by name."""
@@ -47,6 +56,7 @@ def brand_site(site):
                         "title": title, "url": url, "company": company, "location": location,
                         "posted": text(j.get("date_posted")), "pay": monthly(j),
                         "description": text(j.get("description"))[:6000]}
+                check_blocked(df)
                 streak = 0
             except Exception as e:
                 streak += 1
@@ -84,13 +94,14 @@ def search_site(site, hours, wanted):
                                  linkedin_fetch_description=True)
                 for j in df.to_dict("records"):
                     title, url = text(j.get("title")), text(j.get("job_url"))
-                    if not url or re.search(SKIP, title.lower()) or "design" not in title.lower():
+                    if not url or re.search(SKIP, title.lower()) or not re.search(r"design|atelier|studio assistant", title.lower()):
                         continue
                     key = job_key(title, text(j.get("company")), text(j.get("location")))
                     found[key] = {"title": title, "url": url, "company": text(j.get("company")),
                                   "location": text(j.get("location")) or place,
                                   "posted": text(j.get("date_posted")), "pay": monthly(j),
                                   "description": text(j.get("description"))[:6000]}
+                check_blocked(df)
                 streak = 0
             except Exception as e:
                 streak += 1
@@ -102,18 +113,25 @@ def search_site(site, hours, wanted):
     return found, errors
 
 def search(hours=72, wanted=10):
-    """All sites in parallel. Returns jobs and one report line per site."""
-    found, report = {}, []
+    """All sites in parallel. Returns jobs, mixed site by site, and one report line per site."""
+    by_site, report = {}, []
     with ThreadPoolExecutor(len(SITES)) as pool:
         tasks = {pool.submit(search_site, s, hours, wanted): s for s in SITES}
         for task in as_completed(tasks):
+            site = tasks[task]
             try:
                 jobs, errors = task.result()
-                found.update(jobs)
-                report.append(f"{tasks[task]}: {len(jobs)} jobs, {len(errors)} errors"
+                by_site[site] = list(jobs.items())
+                report.append(f"{site}: {len(jobs)} jobs, {len(errors)} errors"
                               + (f" ({errors[-1][:80]})" if errors else ""))
             except Exception as e:
-                report.append(f"{tasks[task]}: crashed ({e})"[:150])
+                report.append(f"{site}: crashed ({e})"[:150])
+    # take one from each site in turn, so a fast site can't use up the whole review limit
+    found = {}
+    for row in itertools.zip_longest(*(by_site.get(s, []) for s in SITES)):
+        for pair in row:
+            if pair:
+                found[pair[0]] = pair[1]
     return found, report
 
 def chats():
@@ -150,7 +168,7 @@ CV:
 LISTING:
 {json.dumps(job)}
 Return JSON with keys:
-relevant (false for interior, industrial or other non-clothing design),
+relevant (false for interior, industrial or other non-clothing design, and for consultant or trainer roles),
 pay (top monthly INR stated in the listing text, else null; never guess),
 role (primary role, under 12 words),
 employer_type (one of: design_house = fashion or design house, designer label, studio or atelier;
@@ -254,8 +272,7 @@ def main():
             sent += 1
             save(jobs)
     save(jobs)
-    monday = datetime.date.today().weekday() == 0
-    extra = send_posts(jobs, 7, discover=monday, brands=False)
+    extra = send_posts(jobs, 7, discover=True, brands=False)
     notify(f"Daily report: {len(found)} found, {sent} sent, {failed} reviews failed.\n{extra}\n" + "\n".join(report))
 
 def run(fn):

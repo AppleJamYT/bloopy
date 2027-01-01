@@ -2,13 +2,13 @@ name: daily
 on:
   workflow_dispatch:
   schedule:
-    - cron: "30 2 * * *"  # 8:00 am India time
+    - cron: "30 0 * * *"  # 6:00 am India time
 permissions: {contents: write}
 concurrency: jobs
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 300
+    timeout-minutes: 355
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

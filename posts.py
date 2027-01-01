@@ -1,6 +1,6 @@
 """Finds hiring posts and vacancy pages, and checks favourite brands."""
 import datetime, hashlib, json, os, re, time, urllib.parse, urllib.request
-from prefs import BRANDS, BRAND_QUERIES, CITIES, EXPORT, JOB_QUERIES, names, plain
+from prefs import BRANDS, BRAND_ROTATION, BRAND_QUERIES, CITIES, EXPORT, JOB_QUERIES, names, plain
 
 HIRING = r"hiring|vacanc|we.?re looking|looking for (a|an)\b|join (our|the) team|job opening|open position|apply|\bintern(ship)?\b|careers?\b"
 FASHION = r"fashion|design|atelier|couture|apparel|garment|textile|womenswear|studio"
@@ -43,7 +43,9 @@ def brand_search(days, errors):
     """Every favourite brand on every site. Stops if the search keeps failing."""
     out, streak = [], 0
     for tier, brands in enumerate(BRANDS, 1):
-        for handle, extra in brands.items():
+        for number, (handle, extra) in enumerate(brands.items()):
+            if tier > 1 and (number - datetime.date.today().toordinal()) % BRAND_ROTATION:
+                continue
             name = extra[0] if extra else handle
             for site in BRAND_SITES:
                 before = len(errors)

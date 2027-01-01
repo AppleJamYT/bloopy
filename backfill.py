@@ -2,7 +2,6 @@
 import csv, io, urllib.request, urllib.error
 from concurrent.futures import ThreadPoolExecutor
 from daily import *
-from make_cv import send_file
 
 LIMIT = 300
 CLOSED = ("no longer accepting applications", "this job has expired", "job is no longer available")

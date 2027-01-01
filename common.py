@@ -8,7 +8,44 @@ def post(url, data, headers=None):
     with urllib.request.urlopen(req, timeout=120) as r:
         return json.load(r)
 
+gemini_exhausted = False
+
+def ask_deepseek(prompt, as_json):
+    body = {"model": os.getenv("DEEPSEEK_MODEL") or "deepseek-flash",
+            "messages": [{"role": "user", "content": prompt}]}
+    if as_json:
+        body["response_format"] = {"type": "json_object"}
+    for attempt in range(3):
+        try:
+            r = post("https://api.deepseek.com/chat/completions", body,
+                     {"Authorization": f"Bearer {os.environ['DEEPSEEK_API_KEY']}"})
+            text = r["choices"][0]["message"]["content"]
+            if not text:
+                raise ValueError("DeepSeek sent no answer")
+            return text
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+            # a bad key or empty balance will not fix itself
+            if getattr(e, "code", None) in (400, 401, 402, 422) or attempt == 2:
+                raise
+            time.sleep(30)
+
 def ask(prompt, as_json=False):
+    """Gemini first. DeepSeek, if its key is set, when Gemini fails."""
+    global gemini_exhausted
+    backup = os.getenv("DEEPSEEK_API_KEY")
+    if backup and gemini_exhausted:
+        return ask_deepseek(prompt, as_json)
+    try:
+        return ask_gemini(prompt, as_json)
+    except Exception as e:
+        if not backup:
+            raise
+        if getattr(e, "code", None) == 429:
+            gemini_exhausted = True
+        print("Gemini failed, using DeepSeek:", e)
+        return ask_deepseek(prompt, as_json)
+
+def ask_gemini(prompt, as_json=False):
     body = {"contents": [{"parts": [{"text": prompt}]}]}
     if as_json:
         body["generationConfig"] = {"responseMimeType": "application/json"}

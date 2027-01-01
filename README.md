@@ -17,6 +17,8 @@
 A friend can receive jobs too: they press Start on the bot, then add their chat id after a comma in both
 TELEGRAM_CHAT_ID and CHAT_ID. They can then also request your CV, which includes your contacts.
 
+Optional backup when Gemini runs out: add a `DEEPSEEK_API_KEY` secret (paid, prepaid balance). It receives the CV text.
+
 Never commit keys. Free Gemini tiers may use what you send to improve Google's products.
 
 ## Preferences

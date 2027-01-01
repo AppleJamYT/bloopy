@@ -1,6 +1,10 @@
 """What to look for, in order of preference. Edit this file to change the ranking."""
 import re, unicodedata
 
+# 1 = search the web for every brand daily. 3 = preference 1 daily, the others every third day
+# (use this only if the daily report shows heavy blocking).
+BRAND_ROTATION = 1
+
 # (city, words that mean that city in a listing's location)
 CITIES = [
     ("Delhi", r"delhi|\bncr\b|gurgaon|gurugram|noida|faridabad|ghaziabad|\bdl\b"),
@@ -62,11 +66,19 @@ def plain(s):
 def names(handle, extra):
     return [plain(n) for n in [handle, *extra]]
 
-def brand_tier(text):
-    """1-4 if the text names a favourite brand, else None."""
-    t = plain(text)
+# words a company may add around its brand name
+EXTRA = {"the", "studio", "studios", "india", "official", "clothing", "label", "designs", "design",
+         "pvt", "private", "ltd", "limited", "llp"}
+
+def core(s):
+    words = plain(s).split()
+    return "".join(w for w in words if w not in EXTRA) or "".join(words)
+
+def brand_tier(company):
+    """1-4 if the company name is a favourite brand, else None. "Kardo Logistics" is not "kardo"."""
+    seen = {core(company), core(plain(company).split(" by ")[0])} - {""}
     for tier, brands in enumerate(BRANDS, 1):
-        if any(n in t for h, extra in brands.items() for n in names(h, extra)):
+        if any(core(n) in seen for h, extra in brands.items() for n in [h, *extra]):
             return tier
     return None
 

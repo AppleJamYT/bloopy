@@ -1,8 +1,9 @@
 import datetime, hashlib, itertools, json, os, re, subprocess, time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from common import ask, telegram
+from make_cv import send_file
 from posts import find
-from prefs import BRANDS, CITIES, EXPORT, TYPE_NAMES, brand_tier, city_rank, order
+from prefs import BRANDS, CITIES, EXPORT, TYPE_NAMES, brand_tier, city_rank, core, order, plain
 
 TERMS = ["contour designer", "lingerie designer", "innerwear designer", "apparel designer",
          "womenswear designer", "kidswear designer", "fashion designer", "textile designer",
@@ -81,8 +82,8 @@ def check_brands(jobs):
                 continue
             found.update(items)
             report.append(f"{site}: {len(items)} brand listings, {len(errors)} errors")
-    for key, job in sorted(found.items(), key=lambda x: order(x[1])):
-        if key not in jobs and send_job(key, job):
+    for key, job in sorted(fresh(found, jobs), key=lambda x: order(x[1])):
+        if send_job(key, job):
             jobs[key] = job
             save(jobs)
     publish()
@@ -215,22 +216,36 @@ def message(job):
             f"Primary role: {job.get('role', '')}\nRating: {job.get('rating', '?')}/10\n"
             f"Comment: {note}{job.get('comment', '')}\n{job['url']}")
 
+SHOWN = 15  # links in the chat message; the rest go in one attached file
+
 def send_posts(jobs, days, **what):
-    """Sends every new post link, grouped, and remembers what was sent."""
+    """Sends new post links as one digest, best first, and remembers what was sent."""
     found, errors = find(jobs, days, **what)
-    groups = {}
-    for key, p in found.items():
-        groups.setdefault(p["group"], []).append((key, p))
-    for group, items in groups.items():
-        for i in range(0, len(items), 8):
-            part = items[i:i + 8]
-            text_ = group + ":\n\n" + "\n\n".join(f"{p['title']}\n{p['url']}" for _, p in part)
-            if notify(text_):
-                for key, p in part:
-                    jobs[key] = {"seen": str(datetime.date.today()), "url": p["url"]}
-                save(jobs)
-        time.sleep(1.5)
+    items = sorted(found.items(), key=lambda x: (x[1]["group"].startswith("Studios"), x[1]["group"]))
     problems = f" Problems: {len(errors)} ({errors[-1][:300]})" if errors else ""
+    if items:
+        lines = [f"{p['group']}\n{p['title'][:100]}\n{p['url']}" for _, p in items]
+        head = f"{len(items)} new links"
+        text_, shown = head, 0
+        for line in lines[:SHOWN]:
+            if len(text_) + len(line) > 3900:
+                break
+            text_, shown = f"{text_}\n\n{line}", shown + 1
+        delivered = items[:shown] if notify(text_) else []
+        if shown < len(items):
+            data = "\n\n".join(lines[shown:]).encode("utf-8")
+            ok = False
+            for chat in chats():
+                try:
+                    send_file(chat, "more_links.txt", data, f"{len(items) - shown} more links")
+                    ok = True
+                except Exception as e:
+                    print("Telegram failed:", e)
+            if ok:
+                delivered = delivered + items[shown:]
+        for key, p in delivered:
+            jobs[key] = {"seen": str(datetime.date.today()), "url": p["url"]}
+        save(jobs)
     return f"Posts and pages: {len(found)} new.{problems}"
 
 def load():
@@ -274,7 +289,7 @@ def review_all(items, cv, jobs):
                 job["rating"] = score(job, r)
                 good.append((key, job))
             else:
-                jobs[key] = {"seen": str(datetime.date.today())}
+                jobs[key] = {"seen": str(datetime.date.today()), "sig": job.get("sig", "")}
             streak = 0
         except Exception as e:
             failed, streak = failed + 1, streak + 1
@@ -285,9 +300,29 @@ def review_all(items, cv, jobs):
     good.sort(key=lambda x: order(x[1]))
     return good, failed
 
+def signature(job):
+    """The same for one job listed on different sites. Empty if the company is unknown."""
+    if not job.get("company"):
+        return ""
+    rank = city_rank(job.get("location", ""))
+    city = CITIES[rank][0] if rank < len(CITIES) else plain(job.get("location", "").split(",")[0]).strip()
+    return f"{plain(job.get('title', '')).strip()}|{core(job['company'])}|{city.lower()}"
+
 def fresh(found, jobs):
-    return [(k, v) for k, v in found.items() if k not in jobs and not (v["pay"] and v["pay"] < MIN_PAY)
-            and not re.search(EXPORT, f"{v['company']} {v['title']}".lower())]
+    seen = {v.get("sig") or ("title" in v and signature(v)) for v in jobs.values()}
+    out = []
+    for k, v in found.items():
+        if (k in jobs or (v["pay"] and v["pay"] < MIN_PAY)
+                or re.search(EXPORT, f"{v['company']} {v['title']}".lower())):
+            continue
+        sig = signature(v)
+        if sig:
+            if sig in seen:
+                continue
+            seen.add(sig)
+            v["sig"] = sig
+        out.append((k, v))
+    return out
 
 def main():
     cv = open("cv.txt", encoding="utf-8").read()

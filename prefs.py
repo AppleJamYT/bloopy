@@ -52,15 +52,25 @@ BRANDS = [
 
 # roles and employers never to show
 SKIP_ROLES = (r"\b(senior|sr|manager|machine|machinery|engineer\w*|technician|teacher|teaching|professor|"
-              r"instructor|trainer|faculty|lecturer|products?|interior|graphic|printer|models?|modell?ing)\b")
+              r"instructor|trainer|faculty|lecturer|lead|products?|interior|graphic|printer|models?|modell?ing)\b")
 SKIP_COMPANIES = r"aditya birla"
 # posts recruiting models often have no "model" in the headline
 MODEL_CALL = (r"casting call|\bmodels? (required|wanted|needed)|"
               r"(hiring|looking for|need(ed)?) (a |an )?((female|male|fit|fashion) )*models?\b(?! (maker|making))")
 
-def blocked(title, company=""):
-    return bool(re.search(SKIP_ROLES, title.lower())
-                or re.search(SKIP_COMPANIES, f"{company} {title}".lower()))
+# only clothing and textile design
+NOT_CLOTHING = r"eye ?wear|spectacle|\bbags?\b|handbag|foot ?wear|\bshoes?\b|luggage|watch(es)?\b|accessor|furniture|toys?\b"
+CLOTHING = r"apparel|garment|clothing|textile|womenswear|menswear|kids ?wear"
+NOT_CLOTHING_COMPANY = r"eye ?wear|\bbags\b|handbag|foot ?wear|\bshoes\b|luggage"
+UNPAID = r"(?<!not )(?<!not an )\bunpaid\b|\bno stipend|without (a |any )?stipend|stipend\s*[:\-]?\s*(nil|none)\b"
+
+def blocked(title, company="", description=""):
+    t, c = title.lower(), company.lower()
+    return bool(re.search(SKIP_ROLES, t)
+                or re.search(SKIP_COMPANIES, f"{c} {t}")
+                or (re.search(NOT_CLOTHING, t) and not re.search(CLOTHING, t))
+                or re.search(NOT_CLOTHING_COMPANY, c)
+                or re.search(UNPAID, f"{t} {description.lower()}"))
 
 # searched every day for posts and vacancy pages
 JOB_QUERIES = [

@@ -58,7 +58,7 @@ def backfill():
                 send_file(chat, "open_jobs.csv", out.getvalue().encode("utf-8-sig"), "All matches")
             except Exception as e:
                 print("CSV failed:", e)
-    extra = send_posts(jobs, 31, True)
+    extra = send_posts(jobs, 31, discover=True)
     left = len(waiting) - len(batch) + failed
     notify(f"6-month report: {len(found)} found, {closed} closed, {len(matches)} matches, {sent} sent, "
            f"{failed} reviews failed. About {left} still to check" + (" (run again to continue)." if left else ".")

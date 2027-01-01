@@ -2,7 +2,7 @@ import datetime, hashlib, json, os, re, time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from common import ask, telegram
 from posts import find
-from prefs import CITIES, EXPORT, TYPE_NAMES, city_rank, order
+from prefs import BRANDS, CITIES, EXPORT, TYPE_NAMES, brand_tier, city_rank, order
 
 TERMS = ["contour designer", "lingerie designer", "innerwear designer", "apparel designer",
          "womenswear designer", "kidswear designer", "fashion designer", "textile designer",
@@ -24,6 +24,53 @@ def monthly(job):
         return None
     return round(float(top) * per)
 
+def job_key(title, company, location):
+    return hashlib.sha1(f"{title}|{company}|{location}".lower().encode()).hexdigest()[:12]
+
+def brand_site(site):
+    """Searches one job site for each favourite brand by name."""
+    from jobspy import scrape_jobs
+    found, errors, streak = {}, [], 0
+    for brands in BRANDS:
+        for handle, extra in brands.items():
+            name = extra[0] if extra else handle
+            try:
+                df = scrape_jobs(site_name=[site], search_term=name, location="India", country_indeed="india",
+                                 results_wanted=5, hours_old=24 * 30, linkedin_fetch_description=True)
+                for j in df.to_dict("records"):
+                    title, url, company = text(j.get("title")), text(j.get("job_url")), text(j.get("company"))
+                    if (not url or not brand_tier(company)
+                            or not re.search(r"design|fashion|textile|pattern|atelier", title.lower())):
+                        continue
+                    location = text(j.get("location")) or "India"
+                    found[job_key(title, company, location)] = {
+                        "title": title, "url": url, "company": company, "location": location,
+                        "posted": text(j.get("date_posted")), "pay": monthly(j),
+                        "description": text(j.get("description"))[:6000]}
+                streak = 0
+            except Exception as e:
+                streak += 1
+                errors.append(f"{name}: {e}"[:150])
+                if streak == 3:
+                    return found, errors
+            time.sleep(3)
+    return found, errors
+
+def check_brands(jobs):
+    """The morning brand check: job sites first, then posts, brand pages and Instagram."""
+    found, report = {}, []
+    sites = ["linkedin", "indeed", "naukri"]
+    with ThreadPoolExecutor(len(sites)) as pool:
+        for site, (items, errors) in zip(sites, pool.map(brand_site, sites)):
+            found.update(items)
+            report.append(f"{site}: {len(items)} brand listings, {len(errors)} errors")
+    for key, job in sorted(found.items(), key=lambda x: order(x[1])):
+        if key not in jobs and send_job(key, job):
+            jobs[key] = job
+            save(jobs)
+    report.append(send_posts(jobs, 7, general=False))
+    notify("Favourite brand check done.\n" + "\n".join(report))
+
 def search_site(site, hours, wanted):
     """One site, one query at a time. Gives up on the site after 3 failures in a row."""
     from jobspy import scrape_jobs
@@ -39,7 +86,7 @@ def search_site(site, hours, wanted):
                     title, url = text(j.get("title")), text(j.get("job_url"))
                     if not url or re.search(SKIP, title.lower()) or "design" not in title.lower():
                         continue
-                    key = hashlib.sha1(f"{title}|{text(j.get('company'))}|{text(j.get('location'))}".lower().encode()).hexdigest()[:12]
+                    key = job_key(title, text(j.get("company")), text(j.get("location")))
                     found[key] = {"title": title, "url": url, "company": text(j.get("company")),
                                   "location": text(j.get("location")) or place,
                                   "posted": text(j.get("date_posted")), "pay": monthly(j),
@@ -132,9 +179,9 @@ def message(job):
             f"Primary role: {job.get('role', '')}\nRating: {job.get('rating', '?')}/10\n"
             f"Comment: {note}{job.get('comment', '')}\n{job['url']}")
 
-def send_posts(jobs, days, discover):
+def send_posts(jobs, days, **what):
     """Sends every new post link, grouped, and remembers what was sent."""
-    found, errors = find(jobs, days, discover)
+    found, errors = find(jobs, days, **what)
     groups = {}
     for key, p in found.items():
         groups.setdefault(p["group"], []).append((key, p))
@@ -194,6 +241,10 @@ def fresh(found, jobs):
 def main():
     cv = open("cv.txt", encoding="utf-8").read()
     jobs = load()
+    try:
+        check_brands(jobs)
+    except Exception as e:
+        notify(f"Brand check failed, carrying on with the regular scan: {type(e).__name__}: {e}")
     found, report = search()
     good, failed = review_all(fresh(found, jobs)[:MAX_REVIEWS], cv, jobs)
     sent = 0
@@ -204,7 +255,7 @@ def main():
             save(jobs)
     save(jobs)
     monday = datetime.date.today().weekday() == 0
-    extra = send_posts(jobs, 7, monday)
+    extra = send_posts(jobs, 7, discover=monday, brands=False)
     notify(f"Daily report: {len(found)} found, {sent} sent, {failed} reviews failed.\n{extra}\n" + "\n".join(report))
 
 def run(fn):

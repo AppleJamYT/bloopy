@@ -33,15 +33,26 @@ def site_posts(days, errors):
         out += [item(r, "Posts and vacancy pages") for r in web(q, days, errors) if wanted(r)]
     return out
 
+BRAND_SITES = ["linkedin.com", "facebook.com", "instagram.com", "shine.com", "foundit.in", "apna.co",
+               None]  # None = the whole web, including the brand's own careers page
+
 def brand_search(days, errors):
-    out = []
+    """Every favourite brand on every site. Stops if the search keeps failing."""
+    out, streak = [], 0
     for tier, brands in enumerate(BRANDS, 1):
         for handle, extra in brands.items():
             name = extra[0] if extra else handle
-            for r in web(f'"{name}" hiring designer India', days, errors):
-                t = plain(f"{r.get('title', '')} {r.get('body', '')} {r.get('href', '')}")
-                if wanted(r) and any(n in t for n in names(handle, extra)):
-                    out.append(item(r, f"Favourite brands (preference {tier})"))
+            for site in BRAND_SITES:
+                before = len(errors)
+                query = f'"{name}" hiring designer' + (f" site:{site}" if site else " India")
+                for r in web(query, days, errors):
+                    t = plain(f"{r.get('title', '')} {r.get('body', '')} {r.get('href', '')}")
+                    if wanted(r) and any(n in t for n in names(handle, extra)):
+                        out.append(item(r, f"Favourite brands (preference {tier})"))
+                streak = streak + 1 if len(errors) > before else 0
+                if streak == 15:
+                    errors.append(f"Brand search stopped at {name} after 15 failures in a row")
+                    return out
     return out
 
 def instagram(days, errors):
@@ -78,10 +89,13 @@ def new_brands(errors):
         out += [item(r, "Studios you might like") for r in web(q, 365, errors)]
     return out
 
-def find(jobs, days, discover):
+def find(jobs, days, discover=False, brands=True, general=True):
     """Items not sent before, and a list of problems."""
-    errors = []
-    found = instagram(days, errors) + brand_search(days, errors) + site_posts(days, errors)
+    errors, found = [], []
+    if brands:
+        found += instagram(days, errors) + brand_search(days, errors)
+    if general:
+        found += site_posts(days, errors)
     if discover:
         found += new_brands(errors)
     fresh = {}

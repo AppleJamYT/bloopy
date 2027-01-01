@@ -1,9 +1,12 @@
 """Finds hiring posts and vacancy pages, and checks favourite brands."""
-import datetime, hashlib, json, os, re, time, urllib.parse, urllib.request
-from prefs import BRANDS, BRAND_ROTATION, BRAND_QUERIES, CITIES, EXPORT, JOB_QUERIES, names, plain
+import datetime, hashlib, json, os, re, time, urllib.error, urllib.parse, urllib.request
+from prefs import BRANDS, BRAND_ROTATION, BRAND_QUERIES, CITIES, EXPORT, JOB_QUERIES, MAX_AGE_DAYS, MODEL_CALL, blocked, names, plain
 
-HIRING = r"hiring|vacanc|we.?re looking|looking for (a|an)\b|join (our|the) team|job opening|open position|apply|\bintern(ship)?\b|careers?\b"
-FASHION = r"fashion|design|atelier|couture|apparel|garment|textile|womenswear|studio"
+HIRING = (r"hiring|vacanc|we.?re looking|looking for (a|an)\b|join (our|the) team|job opening|open position|"
+          r"apply (now|here|at|to)|send (your )?(cv|resume|portfolio)|intern(ship)? (opportunit|opening|position)")
+# "design" and "studio" alone also match interior, graphic and software jobs
+FASHION = r"fashion|womenswear|apparel|garment|textile|couture|atelier|clothing"
+OFF_TOPIC = r"interior|graphic|\b[23]d\b|software|ui.?ux|jewel"
 JOB_BOARDS = ["apna.co", "foundit.in", "shine.com", "glassdoor.co.in", "naukri.com", "internshala.com",
               "wellfound.com", "cutshort.io", "instahyre.com", "timesjobs.com", "freshersworld.com",
               "workindia.in", "in.fashionnetwork.com"]
@@ -24,16 +27,85 @@ def web(query, days, errors):
 def item(r, group):
     return {"group": group, "url": r["href"], "title": " ".join(r.get("title", "").split())[:120]}
 
+INDIA = r"india|delhi|gurugram|gurgaon|noida|mumbai|bengaluru|bangalore|jaipur|hyderabad|kolkata|chennai|pune|ahmedabad"
+# what a single vacancy's address looks like on each job board
+BOARD_JOB = {"apna.co": r"/job/.", "foundit.in": r"/job/.", "shine.com": r"/jobs/.+\d{6,}",
+             "glassdoor.co.in": r"/job-listing/.", "naukri.com": r"/job-listings-.",
+             "internshala.com": r"/(job|internship)/detail/.", "wellfound.com": r"/jobs/\d+",
+             "cutshort.io": r"/job/.", "instahyre.com": r"/job-\d+", "timesjobs.com": r"/job-detail/.",
+             "freshersworld.com": r"/jobs/.+\d{5,}", "workindia.in": r"/jobs/[^/]+-\d{5,}",
+             "in.fashionnetwork.com": r"/job/.|,\d{4,}\.html"}
+
+def board(host):
+    return next((b for b in BOARD_JOB if host == b or host.endswith("." + b)), None)
+
+def is_listing(url):
+    """A single hiring post or vacancy page. Profiles, home pages, blogs and search lists are not."""
+    u = urllib.parse.urlparse(url)
+    host, path = u.netloc.lower(), u.path.lower()
+    if "instagram.com" in host:
+        m = re.match(r"/(?:[^/]+/)?(?:p|reel)/([\w-]+)", u.path)
+        return bool(m) and age_days(m[1]) <= MAX_AGE_DAYS
+    if "facebook.com" in host:
+        return bool(re.search(r"/(posts|videos|reel|permalink)/[\w.-]+|/share/(p/|r/|v/)?[\w-]+|/jobs/\d+", path)
+                    or (re.search(r"(story|permalink)\.php", path) and "id=" in u.query))
+    if "linkedin.com" in host:
+        # fr.linkedin.com and other country sites list jobs abroad
+        if host not in ("linkedin.com", "www.linkedin.com", "in.linkedin.com"):
+            return False
+        stamp = re.search(r"(?:activity|share|ugcpost)[-:](\d{19})", url.lower())
+        if stamp and (time.time() - (int(stamp[1]) >> 22) / 1000) / 86400 > MAX_AGE_DAYS:
+            return False
+        return bool(re.search(r"/posts/.|/jobs/view/.|/feed/update/.", path))
+    if board(host):
+        return bool(re.search(BOARD_JOB[board(host)], path))
+    # any other site: one named opening under a jobs or careers folder
+    m = re.search(r"/(?:jobs?|careers?|openings?|vacancies|positions?|our-job-offers)/(?:.*/)?([^/]+)/?$", path)
+    if not m or re.search(r"blog|article|search", path) or re.search(r"-(jobs|careers)$", m[1]):
+        return False
+    return bool(re.search(r"\d{4,}", m[1]) or (m[1].count("-") >= 2 and re.search(r"design|intern|assistant|stylist", m[1])))
+
+def gone(url):
+    """True if the page says the job is closed. Social posts and unreadable pages are kept."""
+    if re.search(r"instagram\.com|facebook\.com|linkedin\.com/(posts|feed)", url):
+        return False
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=20) as r:
+            page = r.read().decode(errors="ignore").lower()
+        return any(c in page for c in ("no longer accepting applications", "this job has expired",
+                                       "job is no longer available"))
+    except urllib.error.HTTPError as e:
+        return e.code in (404, 410)
+    except Exception:
+        return False
+
+def age_days(code):
+    """Age of an Instagram post: the date is encoded in its link."""
+    letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+    n = 0
+    for ch in code[:11]:
+        n = n * 64 + letters.index(ch)
+    return (time.time() - ((n >> 23) + 1314220021721) / 1000) / 86400
+
 def wanted(r):
-    t = f"{r.get('title', '')} {r.get('body', '')}".lower()
-    return bool(re.search(HIRING, t) and re.search(FASHION, t) and not re.search(EXPORT, t))
+    url = r.get("href") or ""
+    if not url or not is_listing(url):
+        return False
+    title = r.get("title", "").lower()
+    t = f"{title} {r.get('body', '')}".lower()
+    # a job board's single listing is a vacancy even when it never says "hiring"
+    hiring = HIRING + (r"|\bjobs?\b|\bintern" if board(urllib.parse.urlparse(url).netloc.lower()) else "")
+    return bool(re.search(hiring, t) and re.search(FASHION, t)
+                and not blocked(f"{title} {urllib.parse.urlparse(url).path}") and not re.search(OFF_TOPIC, f"{title} {url.lower()}") and not re.search(EXPORT, t)
+                and not re.search(MODEL_CALL, t) and re.search(INDIA, f"{t} {url.lower()}"))
 
 def site_posts(days, errors):
     out = []
     queries = [f"site:{s} hiring fashion designer {city}" for s in SITES for city, _ in CITIES]
     queries += [f"site:{s} hiring assistant designer womenswear India" for s in SITES]
     for q in queries + JOB_QUERIES:
-        out += [item(r, "Posts and vacancy pages") for r in web(q, days, errors) if r.get("href") and wanted(r)]
+        out += [item(r, "Posts and vacancy pages") for r in web(q, days, errors) if wanted(r)]
     return out
 
 BRAND_SITES = ["linkedin.com", "facebook.com", "instagram.com", *JOB_BOARDS,
@@ -51,8 +123,8 @@ def brand_search(days, errors):
                 before = len(errors)
                 query = f'"{name}" hiring designer' + (f" site:{site}" if site else " India")
                 for r in web(query, days, errors):
-                    t = plain(f"{r.get('title', '')} {r.get('body', '')} {r.get('href', '')}")
-                    if r.get("href") and wanted(r) and any(n in t for n in names(handle, extra)):
+                    t = plain(f"{r.get('title', '')} {r.get('href', '')}")
+                    if wanted(r) and any(n in t for n in names(handle, extra)):
                         out.append(item(r, f"Favourite brands (preference {tier})"))
                 streak = streak + 1 if len(errors) > before else 0
                 if streak in (5, 10):
@@ -91,9 +163,10 @@ def instagram(days, errors):
     return out
 
 def new_brands(errors):
+    """The studio search phrases, kept only where they lead to an actual hiring post."""
     out = []
     for q in BRAND_QUERIES:
-        out += [item(r, "Studios you might like") for r in web(q, 365, errors) if r.get("href")]
+        out += [item(r, "Posts and vacancy pages") for r in web(f"{q} hiring designer", 31, errors) if wanted(r)]
     return out
 
 def find(jobs, days, discover=False, brands=True, general=True):
@@ -108,6 +181,6 @@ def find(jobs, days, discover=False, brands=True, general=True):
     fresh = {}
     for p in found:
         key = "post:" + hashlib.sha1(p["url"].encode()).hexdigest()[:12]
-        if key not in jobs:
-            fresh.setdefault(key, p)
+        if key not in jobs and key not in fresh and not gone(p["url"]):
+            fresh[key] = p
     return fresh, errors

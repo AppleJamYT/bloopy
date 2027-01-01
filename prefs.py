@@ -1,5 +1,5 @@
 """What to look for, in order of preference. Edit this file to change the ranking."""
-import re, unicodedata
+import datetime, re, unicodedata
 
 # 1 = search the web for every brand daily. 3 = preference 1 daily, the others every third day
 # (use this only if the daily report shows heavy blocking).
@@ -15,16 +15,24 @@ CITIES = [
     ("Chennai", r"chennai|tamil nadu|\btn\b"),
 ]
 
-TYPES = ["design_house", "established_brand", "startup", "other"]  # export_house is dropped
-TYPE_NAMES = {"design_house": "Fashion/design house", "established_brand": "Established brand",
-              "startup": "Startup", "other": "Other", "": "Not checked"}
+MAX_AGE_DAYS = 45
+CURRENT_PAY = 50000
+
+TYPES = ["studio", "design_house", "established_brand", "startup", "other"]  # export_house is dropped
+TYPE_NAMES = {"studio": "Studio / designer label", "design_house": "Design house",
+              "established_brand": "Established brand", "startup": "Startup", "other": "Other",
+              "recruiter": "Recruiter / consultancy / education", "": "Not checked"}
+RECRUITER = r"consult|placement|recruit|staffing|manpower|job junction|naukripay|education|school|hr solutions"
+TEXTILE = r"textile|print|\bcad\b|embroider"
+ENTRY = r"assistant (?:\w+ )?designer|design assistant|junior|\bintern(ship)?\b"
+SECTIONS = ["Fashion design", "Textile and print", "Recruiters and education"]
 EXPORT = r"\b(exports?|exporters?|overseas|impex|exim|buying (house|agency))\b"
 
 # Instagram handle -> other spellings of the name. One dict per preference level.
 BRANDS = [
     {"ofridatribe": ["ofrida"], "kharakapas": ["khara kapas"], "akaaro": [], "aikeyah": [],
      "alwara.co": ["alwara"], "iroiro.in": ["iroiro", "iro iro"], "lovebirds.studio": ["lovebirds"],
-     "encl.studio": ["encl"], "kriu_now": ["kriu"], "cord.in": ["cord studio"], "chrousworld": ["chrous"],
+     "encl.studio": ["encl studio"], "kriu_now": ["kriu"], "cord.in": ["cord studio"], "chrousworld": ["chrous"],
      "ode.to.odd": ["ode to odd"], "yavi": [], "injiri": [], "thepdfkstore": ["pdfk"],
      "gyaarah.baees": ["gyaarah baees"], "ekaco": ["eka co"], "novembernoon": ["november noon"]},
     {"bodicebodice": ["bodice"], "thesummerhouse.in": ["summerhouse", "the summer house"],
@@ -41,6 +49,18 @@ BRANDS = [
      "hannahkhiangteofficial": ["hannah khiangte"], "tigerandtwig": ["tiger and twig"],
      "jiwya": [], "acquire.acq": [], "snehaarora": ["sneha arora"]},
 ]
+
+# roles and employers never to show
+SKIP_ROLES = (r"\b(senior|sr|manager|machine|machinery|engineer\w*|technician|teacher|teaching|professor|"
+              r"instructor|trainer|faculty|lecturer|products?|interior|graphic|printer|models?|modell?ing)\b")
+SKIP_COMPANIES = r"aditya birla"
+# posts recruiting models often have no "model" in the headline
+MODEL_CALL = (r"casting call|\bmodels? (required|wanted|needed)|"
+              r"(hiring|looking for|need(ed)?) (a |an )?((female|male|fit|fashion) )*models?\b(?! (maker|making))")
+
+def blocked(title, company=""):
+    return bool(re.search(SKIP_ROLES, title.lower())
+                or re.search(SKIP_COMPANIES, f"{company} {title}".lower()))
 
 # searched every day for posts and vacancy pages
 JOB_QUERIES = [
@@ -86,10 +106,67 @@ def city_rank(location):
     loc = location.lower()
     return next((i for i, (_, words) in enumerate(CITIES) if re.search(words, loc)), len(CITIES))
 
-def order(job):
-    """Sort key: favourite brand, then kind of employer, then city, then rating."""
+def posted_on(job):
+    try:
+        return datetime.date.fromisoformat(str(job.get("posted", ""))[:10])
+    except ValueError:
+        return None
+
+def recent(job):
+    """Within the cutoff. A job with no date is kept and sorts last in its group."""
+    day = posted_on(job)
+    return not day or (datetime.date.today() - day).days <= MAX_AGE_DAYS
+
+def kind(job):
     t = job.get("type", "")
-    return (brand_tier(job.get("company", "")) or 9,
+    if re.search(RECRUITER, job.get("company", "").lower()):
+        return "recruiter"
+    return "studio" if t in ("designer_label", "studio or atelier") else t
+
+def section(job):
+    if kind(job) == "recruiter":
+        return 2
+    return 1 if re.search(TEXTILE, job.get("title", "").lower()) else 0
+
+def gap_years(job):
+    try:
+        return float(job.get("gap_years") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+def order(job):
+    """Sort key: section, favourite brand, employer, entry level, experience gap, city, newest, rating."""
+    t, day = kind(job), posted_on(job)
+    return (section(job),
+            brand_tier(job.get("company", "")) or 9,
             TYPES.index(t) if t in TYPES else len(TYPES),
+            0 if re.search(ENTRY, job.get("title", "").lower()) else 1,
+            1 if gap_years(job) >= 2 else 0,
             city_rank(f"{job.get('location', '')} {job.get('city', '')}"),
+            -day.toordinal() if day else 0,
             -job.get("rating", 0))
+
+def group_label(job):
+    tier = brand_tier(job.get("company", ""))
+    rank = city_rank(f"{job.get('location', '')} {job.get('city', '')}")
+    return " · ".join(filter(None, [
+        f"Favourite brand {tier}" if tier else "", TYPE_NAMES.get(kind(job), "Other"),
+        CITIES[rank][0] if rank < len(CITIES) else "Other location"]))
+
+def pay_note(job):
+    pay = job.get("pay")
+    if not pay:
+        return "not stated"
+    return "below current" if pay < CURRENT_PAY else "same as current" if pay == CURRENT_PAY else "above current"
+
+LEGAL = {"pvt", "private", "ltd", "limited", "llp", "inc", "the", "india", "group", "co", "company"}
+
+def same_job(a, b):
+    """Same title and city, and one company name contained in the other."""
+    words = [set(plain(x.get("company", "")).split()) - LEGAL for x in (a, b)]
+    if not all(words) or plain(a.get("title", "")) != plain(b.get("title", "")):
+        return False
+    ranks = [city_rank(x.get("location", "")) for x in (a, b)]
+    if ranks[0] != ranks[1] or (ranks[0] == len(CITIES) and plain(a.get("location", "")) != plain(b.get("location", ""))):
+        return False
+    return words[0] <= words[1] or words[1] <= words[0]

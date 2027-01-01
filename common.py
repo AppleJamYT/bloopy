@@ -23,4 +23,12 @@ def ask(prompt, as_json=False):
             time.sleep(30)
 
 def telegram(method, data):
-    return post(f"https://api.telegram.org/bot{os.environ['TELEGRAM_TOKEN']}/{method}", data)
+    url = f"https://api.telegram.org/bot{os.environ['TELEGRAM_TOKEN']}/{method}"
+    for attempt in range(5):
+        try:
+            return post(url, data)
+        except urllib.error.HTTPError as e:
+            if e.code != 429 or attempt == 4:
+                raise
+            # Telegram says how long to wait when messages are sent too fast
+            time.sleep(json.load(e).get("parameters", {}).get("retry_after", 30) + 1)

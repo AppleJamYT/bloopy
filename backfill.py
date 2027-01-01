@@ -44,7 +44,7 @@ def backfill():
     # every match inside the cutoff, old and new, best first, each job once
     matches = []
     for key, job in sorted(((k, v) for k, v in jobs.items() if "title" in v and recent(v)
-                            and not blocked(v["title"], v.get("company", ""))), key=lambda x: order(x[1])):
+                            and not blocked(v["title"], v.get("company", ""), v.get("description", ""))), key=lambda x: order(x[1])):
         marked = [jobs[k] for k in handled() if "title" in jobs.get(k, {})]
         if key not in handled() and not any(same_job(job, other) for other in marked + [m for _, m in matches]):
             matches.append((key, job))

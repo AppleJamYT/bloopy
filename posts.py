@@ -25,7 +25,8 @@ def web(query, days, errors):
         time.sleep(3)
 
 def item(r, group):
-    return {"group": group, "url": r["href"], "title": " ".join(r.get("title", "").split())[:120]}
+    return {"group": group, "url": r["href"], "title": " ".join(r.get("title", "").split())[:120],
+            "text": " ".join(r.get("body", "").split())[:500]}
 
 INDIA = r"india|delhi|gurugram|gurgaon|noida|mumbai|bengaluru|bangalore|jaipur|hyderabad|kolkata|chennai|pune|ahmedabad"
 # what a single vacancy's address looks like on each job board

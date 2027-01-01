@@ -45,7 +45,8 @@ def backfill():
     matches = []
     for key, job in sorted(((k, v) for k, v in jobs.items() if "title" in v and recent(v)
                             and not blocked(v["title"], v.get("company", ""))), key=lambda x: order(x[1])):
-        if not any(same_job(job, other) for _, other in matches):
+        marked = [jobs[k] for k in handled() if "title" in jobs.get(k, {})]
+        if key not in handled() and not any(same_job(job, other) for other in marked + [m for _, m in matches]):
             matches.append((key, job))
     sent = sum(send_job(key, job) for key, job in matches)
     if matches:

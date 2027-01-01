@@ -20,4 +20,5 @@ jobs:
           CHAT_ID: ${{ inputs.chat_id }}
           CONTACTS: ${{ secrets.CONTACTS }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}

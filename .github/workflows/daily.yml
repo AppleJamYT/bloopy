@@ -11,6 +11,7 @@ jobs:
     timeout-minutes: 355
     steps:
       - uses: actions/checkout@v4
+        with: {ref: main}
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
       - run: pip install -r requirements.txt
@@ -23,11 +24,7 @@ jobs:
           IG_TOKEN: ${{ secrets.IG_TOKEN }}
           IG_USER_ID: ${{ secrets.IG_USER_ID }}
       - if: always()
-        run: |
-          [ -f jobs.json ] || exit 0
-          git config user.name bot && git config user.email bot@users.noreply.github.com
-          git add jobs.json && git commit -m "update jobs" || true
-          git pull --rebase --autostash && git push
+        run: python save_jobs.py
   alert:
     needs: run
     if: ${{ always() && needs.run.result != 'success' }}

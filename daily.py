@@ -1,15 +1,17 @@
 import datetime, hashlib, json, os, re, time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from common import ask, telegram
+from posts import find
+from prefs import CITIES, EXPORT, TYPE_NAMES, city_rank, order
 
 TERMS = ["contour designer", "lingerie designer", "innerwear designer", "apparel designer",
-         "womenswear designer", "kidswear designer", "fashion designer", "textile designer"]
-PLACES = ["Bangalore, India", "Chennai, India", "India"]
+         "womenswear designer", "kidswear designer", "fashion designer", "textile designer",
+         "assistant fashion designer", "junior fashion designer", "design assistant"]
+PLACES = [f"{city}, India" for city, _ in CITIES] + ["India"]
 SITES = ["linkedin", "indeed", "naukri", "glassdoor", "google"]
 MIN_PAY, CURRENT_PAY = 30000, 50000
-MAX_REVIEWS, MAX_SEND = 40, 10
-SKIP = r"\b(interior|industrial|engineer\w*|mechanical|civil|jewel\w*|furniture|graphic|ui|ux|architect\w*|intern|internship|trainee|head|director)\b"
-SOUTH = r"bangalore|bengaluru|chennai|hyderabad|kochi|cochin|coimbatore|tiruppur|tirupur|karnataka|tamil nadu|kerala|telangana|andhra"
+MAX_REVIEWS = 150
+SKIP = r"\b(interior|industrial|engineer\w*|trainer|faculty|lecturer|mechanical|civil|jewel\w*|furniture|graphic|ui|ux|architect\w*|trainee|head|director)\b"
 
 def text(v):
     return "" if v is None or v != v else str(v)
@@ -71,18 +73,21 @@ def chats():
     return [c.strip() for c in os.environ["TELEGRAM_CHAT_ID"].split(",") if c.strip()]
 
 def notify(text_):
+    ok = False
     for chat in chats():
         try:
             telegram("sendMessage", {"chat_id": chat, "text": text_[:4000]})
+            ok = True
         except Exception as e:
             print("Telegram failed:", e)
+    return ok
 
-def send_job(key, job, r):
+def send_job(key, job):
     """True if at least one person got it."""
     ok = False
     for chat in chats():
         try:
-            telegram("sendMessage", {"chat_id": chat, "text": message(job, r)[:4000],
+            telegram("sendMessage", {"chat_id": chat, "text": message(job)[:4000],
                      "reply_markup": {"inline_keyboard": [[{"text": "Make CV", "callback_data": f"cv:{key}"}]]}})
             ok = True
         except Exception as e:
@@ -101,25 +106,49 @@ Return JSON with keys:
 relevant (false for interior, industrial or other non-clothing design),
 pay (top monthly INR stated in the listing text, else null; never guess),
 role (primary role, under 12 words),
+employer_type (one of: design_house = fashion or design house, designer label, studio or atelier;
+established_brand = known clothing brand or retailer; startup = young clothing company;
+export_house = export or buying house, or a manufacturer producing for other companies' labels; other),
+city (work city stated in the listing, else ""),
 skills (0-4), experience (0-2), quality (0-1),
 comment (one or two honest sentences: why it fits or not, and any red flags)""", True))
     return r
 
 def score(job, r):
-    loc = job["location"].lower()
-    place = 2 if re.search(SOUTH, loc) else 1
+    rank = city_rank(f"{job['location']} {job.get('city', '')}")
+    place = 2 if rank < 2 else 1 if rank < len(CITIES) else 0
     money = 1 if job["pay"] and job["pay"] >= CURRENT_PAY else 0
     total = sum(min(max(int(r.get(k) or 0), 0), n) for k, n in (("skills", 4), ("experience", 2), ("quality", 1)))
     return total + place + money
 
-def message(job, r):
+def message(job):
     pay = "Not listed" if not job["pay"] else f"Rs {job['pay']:,}/month"
     if job["pay"] and job["pay"] < CURRENT_PAY:
         pay += " (below your current pay)"
+    note = "(Could not confirm it is still open.) " if job.get("status") == "unverified" else ""
     return (f"{job['title']}\n{job['company']}, {job['location']}\n"
+            f"Employer: {TYPE_NAMES.get(job.get('type', ''), 'Other')}\n"
             f"Salary: {pay}\nDate posted: {job['posted'] or 'Not listed'}\n"
-            f"Primary role: {r.get('role', '')}\nRating: {job['rating']}/10\n"
-            f"Comment: {r.get('comment', '')}\n{job['url']}")
+            f"Primary role: {job.get('role', '')}\nRating: {job.get('rating', '?')}/10\n"
+            f"Comment: {note}{job.get('comment', '')}\n{job['url']}")
+
+def send_posts(jobs, days, discover):
+    """Sends every new post link, grouped, and remembers what was sent."""
+    found, errors = find(jobs, days, discover)
+    groups = {}
+    for key, p in found.items():
+        groups.setdefault(p["group"], []).append((key, p))
+    for group, items in groups.items():
+        for i in range(0, len(items), 8):
+            part = items[i:i + 8]
+            text_ = group + ":\n\n" + "\n\n".join(f"{p['title']}\n{p['url']}" for _, p in part)
+            if notify(text_):
+                for key, p in part:
+                    jobs[key] = {"seen": str(datetime.date.today()), "url": p["url"]}
+                save(jobs)
+        time.sleep(1.5)
+    problems = f" Problems: {len(errors)} ({errors[-1][:300]})" if errors else ""
+    return f"Posts and pages: {len(found)} new.{problems}"
 
 def load():
     try:
@@ -140,9 +169,12 @@ def review_all(items, cv, jobs):
         try:
             r = review(job, cv)
             job["pay"] = job["pay"] or (int(r["pay"]) if r.get("pay") else None)
-            if r.get("relevant") and not (job["pay"] and job["pay"] < MIN_PAY):
+            kind = r.get("employer_type", "other")
+            if (r.get("relevant") and kind != "export_house" and not (job["pay"] and job["pay"] < MIN_PAY)):
+                job.update(type=kind, city=r.get("city") or "", role=r.get("role", ""),
+                           comment=r.get("comment", ""))
                 job["rating"] = score(job, r)
-                good.append((key, job, r))
+                good.append((key, job))
             else:
                 jobs[key] = {"seen": str(datetime.date.today())}
             streak = 0
@@ -152,11 +184,12 @@ def review_all(items, cv, jobs):
             if streak == 5:
                 break
         time.sleep(6)
-    good.sort(key=lambda x: x[1]["rating"], reverse=True)
+    good.sort(key=lambda x: order(x[1]))
     return good, failed
 
 def fresh(found, jobs):
-    return [(k, v) for k, v in found.items() if k not in jobs and not (v["pay"] and v["pay"] < MIN_PAY)]
+    return [(k, v) for k, v in found.items() if k not in jobs and not (v["pay"] and v["pay"] < MIN_PAY)
+            and not re.search(EXPORT, f"{v['company']} {v['title']}".lower())]
 
 def main():
     cv = open("cv.txt", encoding="utf-8").read()
@@ -164,13 +197,15 @@ def main():
     found, report = search()
     good, failed = review_all(fresh(found, jobs)[:MAX_REVIEWS], cv, jobs)
     sent = 0
-    for key, job, r in good[:MAX_SEND]:
-        if send_job(key, job, r):
+    for key, job in good:
+        if send_job(key, job):
             jobs[key] = job
             sent += 1
             save(jobs)
     save(jobs)
-    notify(f"Daily report: {len(found)} found, {sent} sent, {failed} reviews failed.\n" + "\n".join(report))
+    monday = datetime.date.today().weekday() == 0
+    extra = send_posts(jobs, 7, monday)
+    notify(f"Daily report: {len(found)} found, {sent} sent, {failed} reviews failed.\n{extra}\n" + "\n".join(report))
 
 def run(fn):
     try:

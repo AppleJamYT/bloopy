@@ -1,10 +1,10 @@
 """Run once: listings from the past 6 months that still look open. Safe to run again to continue."""
-import csv, io, urllib.request, urllib.error, urllib.parse
+import csv, io, urllib.request, urllib.error
 from concurrent.futures import ThreadPoolExecutor
 from daily import *
 from make_cv import send_file
 
-LIMIT, SEND = 150, 25
+LIMIT = 300
 CLOSED = ("no longer accepting applications", "this job has expired", "job is no longer available")
 
 def status(job):
@@ -19,14 +19,6 @@ def status(job):
         return "closed" if e.code in (404, 410) else "unverified"
     except Exception:
         return "unverified"
-
-def links():
-    q = urllib.parse.quote("contour apparel designer hiring India")
-    return ("Check these by hand:\n"
-            f"Facebook: https://www.facebook.com/search/posts?q={q}\n"
-            "Instagram: https://www.instagram.com/explore/tags/fashiondesignerjobs/\n"
-            f"LinkedIn posts: https://www.linkedin.com/search/results/content/?keywords={q}\n"
-            "Foundit: https://www.foundit.in\nShine: https://www.shine.com\nApna: https://apna.co")
 
 def backfill():
     cv = open("cv.txt", encoding="utf-8").read()
@@ -43,21 +35,21 @@ def backfill():
             jobs[key] = {"seen": str(datetime.date.today())}
             closed += 1
     save(jobs)
-    good, failed = review_all([x for x in batch if x[1]["status"] != "closed"], cv, jobs)
-    for key, job, r in good:
+    # matches saved by earlier runs that have no employer type yet are checked again
+    old = [(k, v) for k, v in jobs.items() if "title" in v and "type" not in v]
+    good, failed = review_all(old + [x for x in batch if x[1]["status"] != "closed"], cv, jobs)
+    for key, job in good:
         jobs[key] = job
     save(jobs)
-    for key, job, r in good[:SEND]:
-        if job["status"] == "unverified":
-            r["comment"] = "(Could not confirm it is still open.) " + str(r.get("comment", ""))
-        send_job(key, job, r)
-    if good:
+    # list every match, old and new, best first
+    matches = sorted(((k, v) for k, v in jobs.items() if "title" in v), key=lambda x: order(x[1]))
+    sent = sum(send_job(key, job) for key, job in matches)
+    if matches:
         out = io.StringIO()
-        cols = ["rating", "title", "company", "location", "pay", "posted", "status", "url"]
-        w = csv.DictWriter(out, cols + ["comment"], extrasaction="ignore")
+        cols = ["rating", "title", "company", "type", "location", "pay", "posted", "status", "url", "comment"]
+        w = csv.DictWriter(out, cols, extrasaction="ignore")
         w.writeheader()
-        for _, job, r in good:
-            row = {**job, "comment": r.get("comment", "")}
+        for _, row in matches:
             # stop spreadsheet apps reading listing text as a formula
             w.writerow({k: "'" + v if isinstance(v, str) and v.startswith(("=", "+", "-", "@")) else v
                         for k, v in row.items()})
@@ -66,10 +58,11 @@ def backfill():
                 send_file(chat, "open_jobs.csv", out.getvalue().encode("utf-8-sig"), "All matches")
             except Exception as e:
                 print("CSV failed:", e)
+    extra = send_posts(jobs, 31, True)
     left = len(waiting) - len(batch) + failed
-    notify(f"6-month report: {len(found)} found, {closed} closed, {len(good)} matches, {failed} reviews failed. "
-           f"About {left} still to check" + (" (run again to continue)." if left else ".") + "\n" + "\n".join(report))
-    notify(links())
+    notify(f"6-month report: {len(found)} found, {closed} closed, {len(matches)} matches, {sent} sent, "
+           f"{failed} reviews failed. About {left} still to check" + (" (run again to continue)." if left else ".")
+           + f"\n{extra}\n" + "\n".join(report))
 
 if __name__ == "__main__":
     run(backfill)

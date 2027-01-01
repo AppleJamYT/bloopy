@@ -18,3 +18,16 @@ A friend can receive jobs too: they press Start on the bot, then add their chat 
 TELEGRAM_CHAT_ID and CHAT_ID. They can then also request your CV, which includes your contacts.
 
 Never commit keys. Free Gemini tiers may use what you send to improve Google's products.
+
+## Preferences
+Cities, favourite brands and search phrases are in `prefs.py`.
+
+## Instagram checks (optional)
+Reads captions of the favourite brands' posts through Meta's Business Discovery API. Stories are not included,
+and only business or creator accounts can be read.
+1. Switch your Instagram to a professional account and link it to a Facebook Page you manage.
+2. At developers.facebook.com create an app, and in Graph API Explorer create a token with
+   instagram_basic, instagram_manage_insights and pages_read_engagement. Extend it to a long-lived token
+   (it expires after about 60 days, so renew it then).
+3. Find your Instagram user ID with `me/accounts?fields=instagram_business_account`.
+4. Add the GitHub secrets IG_TOKEN and IG_USER_ID.

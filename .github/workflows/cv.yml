@@ -1,0 +1,23 @@
+name: cv
+on:
+  workflow_dispatch:
+    inputs:
+      job_id: {required: true, type: string}
+      chat_id: {required: true, type: string}
+permissions: {contents: read}
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -r requirements.txt
+      - run: python make_cv.py
+        env:
+          JOB_ID: ${{ inputs.job_id }}
+          CHAT_ID: ${{ inputs.chat_id }}
+          CONTACTS: ${{ secrets.CONTACTS }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}

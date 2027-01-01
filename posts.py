@@ -4,7 +4,10 @@ from prefs import BRANDS, BRAND_QUERIES, CITIES, EXPORT, JOB_QUERIES, names, pla
 
 HIRING = r"hiring|vacanc|we.?re looking|looking for (a|an)\b|join (our|the) team|job opening|open position|apply|\bintern(ship)?\b|careers?\b"
 FASHION = r"fashion|design|atelier|couture|apparel|garment|textile|womenswear|studio"
-SITES = ["linkedin.com/posts", "facebook.com", "instagram.com", "shine.com", "foundit.in", "apna.co"]
+JOB_BOARDS = ["apna.co", "foundit.in", "shine.com", "glassdoor.co.in", "naukri.com", "internshala.com",
+              "wellfound.com", "cutshort.io", "instahyre.com", "timesjobs.com", "freshersworld.com",
+              "workindia.in", "in.fashionnetwork.com"]
+SITES = ["linkedin.com/posts", "facebook.com", "instagram.com", *JOB_BOARDS]
 
 def web(query, days, errors):
     from ddgs import DDGS
@@ -30,10 +33,10 @@ def site_posts(days, errors):
     queries = [f"site:{s} hiring fashion designer {city}" for s in SITES for city, _ in CITIES]
     queries += [f"site:{s} hiring assistant designer womenswear India" for s in SITES]
     for q in queries + JOB_QUERIES:
-        out += [item(r, "Posts and vacancy pages") for r in web(q, days, errors) if wanted(r)]
+        out += [item(r, "Posts and vacancy pages") for r in web(q, days, errors) if r.get("href") and wanted(r)]
     return out
 
-BRAND_SITES = ["linkedin.com", "facebook.com", "instagram.com", "shine.com", "foundit.in", "apna.co",
+BRAND_SITES = ["linkedin.com", "facebook.com", "instagram.com", *JOB_BOARDS,
                None]  # None = the whole web, including the brand's own careers page
 
 def brand_search(days, errors):
@@ -47,9 +50,11 @@ def brand_search(days, errors):
                 query = f'"{name}" hiring designer' + (f" site:{site}" if site else " India")
                 for r in web(query, days, errors):
                     t = plain(f"{r.get('title', '')} {r.get('body', '')} {r.get('href', '')}")
-                    if wanted(r) and any(n in t for n in names(handle, extra)):
+                    if r.get("href") and wanted(r) and any(n in t for n in names(handle, extra)):
                         out.append(item(r, f"Favourite brands (preference {tier})"))
                 streak = streak + 1 if len(errors) > before else 0
+                if streak in (5, 10):
+                    time.sleep(300)
                 if streak == 15:
                     errors.append(f"Brand search stopped at {name} after 15 failures in a row")
                     return out
@@ -86,7 +91,7 @@ def instagram(days, errors):
 def new_brands(errors):
     out = []
     for q in BRAND_QUERIES:
-        out += [item(r, "Studios you might like") for r in web(q, 365, errors)]
+        out += [item(r, "Studios you might like") for r in web(q, 365, errors) if r.get("href")]
     return out
 
 def find(jobs, days, discover=False, brands=True, general=True):

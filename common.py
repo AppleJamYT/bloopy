@@ -16,9 +16,16 @@ def ask(prompt, as_json=False):
     for attempt in range(3):
         try:
             r = post(url, body, {"x-goog-api-key": os.environ["GEMINI_API_KEY"]})
-            return r["candidates"][0]["content"]["parts"][0]["text"]
+            try:
+                return r["candidates"][0]["content"]["parts"][0]["text"]
+            except (KeyError, IndexError, TypeError):
+                raise ValueError(f"Gemini sent no answer: {json.dumps(r)[:200]}")
         except urllib.error.HTTPError as e:
-            if e.code not in (429, 500, 503) or attempt == 2:
+            if e.code not in (429, 500, 502, 503, 504) or attempt == 2:
+                raise
+            time.sleep(30)
+        except (urllib.error.URLError, TimeoutError, ConnectionError):
+            if attempt == 2:
                 raise
             time.sleep(30)
 
@@ -32,3 +39,7 @@ def telegram(method, data):
                 raise
             # Telegram says how long to wait when messages are sent too fast
             time.sleep(json.load(e).get("parameters", {}).get("retry_after", 30) + 1)
+        except (urllib.error.URLError, TimeoutError, ConnectionError):
+            if attempt == 4:
+                raise
+            time.sleep(10)

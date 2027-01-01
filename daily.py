@@ -1,4 +1,5 @@
-import datetime, hashlib, itertools, json, os, re, subprocess, time, urllib.parse
+import datetime, hashlib, itertools, json, os, re, time, urllib.parse
+import save_jobs
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from common import ask, telegram
 from make_cv import send_file
@@ -317,14 +318,9 @@ def publish():
     """Commits jobs.json during the run, so Make CV works before the run ends. Never stops the search."""
     if not os.getenv("GITHUB_ACTIONS"):
         return
-    git = ["git", "-c", "user.name=bot", "-c", "user.email=bot@users.noreply.github.com"]
     try:
-        subprocess.run(git + ["add", "jobs.json"], check=True, timeout=60)
-        if subprocess.run(git + ["diff", "--cached", "--quiet"], timeout=60).returncode:
-            subprocess.run(git + ["commit", "-m", "update jobs"], check=True, timeout=60)
-        subprocess.run(git + ["pull", "--rebase", "--autostash"], check=True, timeout=120)
-        subprocess.run(git + ["push"], check=True, timeout=120)
-    except (subprocess.SubprocessError, OSError) as e:
+        save_jobs.push()
+    except Exception as e:
         print("Could not save to GitHub:", e)
 
 def save(jobs):

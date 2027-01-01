@@ -1,9 +1,10 @@
-import datetime, hashlib, itertools, json, os, re, subprocess, time
+import datetime, hashlib, itertools, json, os, re, subprocess, time, urllib.parse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from common import ask, telegram
 from make_cv import send_file
 from posts import find
-from prefs import BRANDS, CITIES, EXPORT, TYPE_NAMES, brand_tier, city_rank, core, order, plain
+from prefs import (BRANDS, CITIES, CURRENT_PAY, EXPORT, MAX_AGE_DAYS, TYPE_NAMES, blocked, brand_tier, city_rank,
+                   core, kind, order, plain, posted_on, recent, same_job)
 
 TERMS = ["contour designer", "lingerie designer", "innerwear designer", "apparel designer",
          "womenswear designer", "kidswear designer", "fashion designer", "textile designer",
@@ -13,7 +14,7 @@ TERMS = ["contour designer", "lingerie designer", "innerwear designer", "apparel
          "fashion atelier assistant designer"]
 PLACES = [f"{city}, India" for city, _ in CITIES] + ["India"]
 SITES = ["linkedin", "indeed", "naukri", "glassdoor", "google"]
-MIN_PAY, CURRENT_PAY = 30000, 50000
+MIN_PAY = 30000
 MAX_REVIEWS = 150
 SEARCH_MINUTES = 120
 SKIP = r"\b(interior|industrial|engineer\w*|trainer|consultant|faculty|lecturer|mechanical|civil|jewel\w*|furniture|graphic|ui|ux|architect\w*|trainee|head|director)\b"
@@ -47,7 +48,7 @@ def brand_site(site):
             name = extra[0] if extra else handle
             try:
                 df = scrape_jobs(site_name=[site], search_term=name, location="India", country_indeed="india",
-                                 results_wanted=5, hours_old=24 * 30, linkedin_fetch_description=True)
+                                 results_wanted=5, hours_old=24 * MAX_AGE_DAYS, linkedin_fetch_description=True)
                 for j in df.to_dict("records"):
                     title, url, company = text(j.get("title")), text(j.get("job_url")), text(j.get("company"))
                     if (not url or not brand_tier(company)
@@ -107,7 +108,7 @@ def search_site(site, hours, wanted):
                                  linkedin_fetch_description=True)
                 for j in df.to_dict("records"):
                     title, url = text(j.get("title")), text(j.get("job_url"))
-                    if not url or re.search(SKIP, title.lower()) or not re.search(r"design|atelier|studio assistant", title.lower()):
+                    if not url or blocked(title, text(j.get("company"))) or re.search(SKIP, title.lower()) or not re.search(r"design|atelier|studio assistant", title.lower()):
                         continue
                     key = job_key(title, text(j.get("company")), text(j.get("location")))
                     found[key] = {"title": title, "url": url, "company": text(j.get("company")),
@@ -185,17 +186,20 @@ Candidate: working Contour/Apparel Designer (womenswear, kidswear), earns Rs 50,
 CV:
 {cv}
 LISTING:
-{json.dumps(job)}
+{json.dumps({k: v for k, v in job.items() if k not in ("type", "comment", "fits", "gap", "gap_years", "rating", "role", "sig")})}
 Return JSON with keys:
 relevant (false for interior, industrial or other non-clothing design, and for consultant or trainer roles),
 pay (top monthly INR stated in the listing text, else null; never guess),
 role (primary role, under 12 words),
-employer_type (one of: design_house = fashion or design house, designer label, studio or atelier;
+employer_type (one of: studio = designer label, studio or atelier; design_house = larger fashion or design house;
 established_brand = known clothing brand or retailer; startup = young clothing company;
+recruiter = recruitment agency, placement consultancy, job portal or education company;
 export_house = export or buying house, or a manufacturer producing for other companies' labels; other),
 city (work city stated in the listing, else ""),
 skills (0-4), experience (0-2), quality (0-1),
-comment (one or two honest sentences: why it fits or not, and any red flags)""", True))
+comment (one or two honest sentences: why it fits or not, and any red flags),
+fits (under 15 words, the main reason it fits), gap (under 15 words, the main thing missing or a red flag, else ""),
+gap_years (years of experience the listing requires beyond what the CV shows, else 0)""", True))
     return r
 
 def score(job, r):
@@ -206,25 +210,42 @@ def score(job, r):
     return total + place + money
 
 def message(job):
-    pay = "Not listed" if not job["pay"] else f"Rs {job['pay']:,}/month"
-    if job["pay"] and job["pay"] < CURRENT_PAY:
-        pay += " (below your current pay)"
-    note = "(Could not confirm it is still open.) " if job.get("status") == "unverified" else ""
-    return (f"{job['title']}\n{job['company']}, {job['location']}\n"
-            f"Employer: {TYPE_NAMES.get(job.get('type', ''), 'Other')}\n"
-            f"Salary: {pay}\nDate posted: {job['posted'] or 'Not listed'}\n"
-            f"Primary role: {job.get('role', '')}\nRating: {job.get('rating', '?')}/10\n"
-            f"Comment: {note}{job.get('comment', '')}\n{job['url']}")
+    pay = "Salary not stated"
+    if job["pay"]:
+        note = "below" if job["pay"] < CURRENT_PAY else "same as" if job["pay"] == CURRENT_PAY else "above"
+        pay = f"₹{job['pay']:,}/month ({note} current)"
+    day = posted_on(job)
+    if day:
+        age = (datetime.date.today() - day).days
+        when = "Posted " + (f"{day.day} {day:%b}") + (" (today)" if age <= 0 else f" ({age} day{'s' * (age != 1)} ago)")
+    else:
+        when = "Posting date not stated"
+    status = " · ⚠️ Not confirmed open" if job.get("status") == "unverified" else ""
+    lines = [f"{job['title']} ({job.get('rating', '?')}/10)",
+             f"{job['company'] or 'Company not stated'} · {TYPE_NAMES.get(kind(job), 'Other')}",
+             f"{job['location']} · {pay}", when + status]
+    role = job.get("role", "")
+    if role and plain(role) != plain(job["title"]):
+        lines.append(f"Role: {role}")
+    lines.append("")
+    if job.get("fits"):
+        lines.append(f"✅ Fits: {job['fits']}")
+        if job.get("gap"):
+            lines.append(f"❌ Gap: {job['gap']}")
+    elif job.get("comment"):
+        lines.append(job["comment"])
+    return "\n".join(lines + ["", f"Apply: {job['url']}"])
 
 SHOWN = 15  # links in the chat message; the rest go in one attached file
 
 def send_posts(jobs, days, **what):
     """Sends new post links as one digest, best first, and remembers what was sent."""
     found, errors = find(jobs, days, **what)
-    items = sorted(found.items(), key=lambda x: (x[1]["group"].startswith("Studios"), x[1]["group"]))
+    items = sorted(found.items(), key=lambda x: x[1]["group"])
     problems = f" Problems: {len(errors)} ({errors[-1][:300]})" if errors else ""
     if items:
-        lines = [f"{p['group']}\n{p['title'][:100]}\n{p['url']}" for _, p in items]
+        lines = [f"{p['group']} · {urllib.parse.urlparse(p['url']).netloc.removeprefix('www.')}\n{p['title'][:100]}\n{p['url']}"
+                 for _, p in items]
         head = f"{len(items)} new links"
         text_, shown = head, 0
         for line in lines[:SHOWN]:
@@ -285,7 +306,8 @@ def review_all(items, cv, jobs):
             kind = r.get("employer_type", "other")
             if (r.get("relevant") and kind != "export_house" and not (job["pay"] and job["pay"] < MIN_PAY)):
                 job.update(type=kind, city=r.get("city") or "", role=r.get("role", ""),
-                           comment=r.get("comment", ""))
+                           comment=r.get("comment", ""),
+                           fits=r.get("fits", ""), gap=r.get("gap", ""), gap_years=r.get("gap_years", 0))
                 job["rating"] = score(job, r)
                 good.append((key, job))
             else:
@@ -312,8 +334,10 @@ def fresh(found, jobs):
     seen = {v.get("sig") or ("title" in v and signature(v)) for v in jobs.values()}
     out = []
     for k, v in found.items():
-        if (k in jobs or (v["pay"] and v["pay"] < MIN_PAY)
+        if (k in jobs or not recent(v) or blocked(v["title"], v["company"]) or (v["pay"] and v["pay"] < MIN_PAY)
                 or re.search(EXPORT, f"{v['company']} {v['title']}".lower())):
+            continue
+        if any(same_job(v, other) for other in [x for x in jobs.values() if "title" in x] + [x for _, x in out]):
             continue
         sig = signature(v)
         if sig:

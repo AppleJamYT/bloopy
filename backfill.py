@@ -1,7 +1,8 @@
-"""Run once: listings from the past 6 months that still look open. Safe to run again to continue."""
+"""Run once: listings from the past 45 days that still look open. Safe to run again to continue."""
 import csv, io, urllib.request, urllib.error
 from concurrent.futures import ThreadPoolExecutor
 from daily import *
+from prefs import MAX_AGE_DAYS, SECTIONS, TYPE_NAMES, group_label, kind, pay_note, recent, same_job, section
 
 LIMIT = 300
 CLOSED = ("no longer accepting applications", "this job has expired", "job is no longer available")
@@ -22,7 +23,7 @@ def status(job):
 def backfill():
     cv = open("cv.txt", encoding="utf-8").read()
     jobs = load()
-    found, report = search(hours=24 * 180, wanted=50)
+    found, report = search(hours=24 * MAX_AGE_DAYS, wanted=50)
     waiting = fresh(found, jobs)
     batch = waiting[:LIMIT]
     with ThreadPoolExecutor(4) as pool:
@@ -35,31 +36,45 @@ def backfill():
             closed += 1
     save(jobs)
     # matches saved by earlier runs that have no employer type yet are checked again
-    old = [(k, v) for k, v in jobs.items() if "title" in v and "type" not in v]
+    old = [(k, v) for k, v in jobs.items() if "title" in v and "fits" not in v and recent(v) and not blocked(v["title"], v.get("company", ""))]
     good, failed = review_all(old + [x for x in batch if x[1]["status"] != "closed"], cv, jobs)
     for key, job in good:
         jobs[key] = job
     save(jobs)
-    # list every match, old and new, best first
-    matches = sorted(((k, v) for k, v in jobs.items() if "title" in v), key=lambda x: order(x[1]))
+    # every match inside the cutoff, old and new, best first, each job once
+    matches = []
+    for key, job in sorted(((k, v) for k, v in jobs.items() if "title" in v and recent(v)
+                            and not blocked(v["title"], v.get("company", ""))), key=lambda x: order(x[1])):
+        if not any(same_job(job, other) for _, other in matches):
+            matches.append((key, job))
     sent = sum(send_job(key, job) for key, job in matches)
     if matches:
         out = io.StringIO()
-        cols = ["rating", "title", "company", "type", "location", "pay", "posted", "status", "url", "comment"]
+        cols = ["section", "new", "preference_group", "rating", "title", "company", "type", "location", "pay",
+                "pay_note", "posted", "status", "fits", "gap", "url", "comment"]
         w = csv.DictWriter(out, cols, extrasaction="ignore")
         w.writeheader()
-        for _, row in matches:
+        for _, job in matches:
+            row = dict(job, section=SECTIONS[section(job)], new="" if job.get("in_csv") else "New",
+                       preference_group=group_label(job), type=TYPE_NAMES.get(kind(job), "Other"),
+                       pay_note=pay_note(job))
             # stop spreadsheet apps reading listing text as a formula
             w.writerow({k: "'" + v if isinstance(v, str) and v.startswith(("=", "+", "-", "@")) else v
                         for k, v in row.items()})
+        delivered = False
         for chat in chats():
             try:
                 send_file(chat, "open_jobs.csv", out.getvalue().encode("utf-8-sig"), "All matches")
+                delivered = True
             except Exception as e:
                 print("CSV failed:", e)
+        if delivered:
+            for _, job in matches:
+                job["in_csv"] = True
+            save(jobs)
     extra = send_posts(jobs, 31, discover=True)
     left = len(waiting) - len(batch) + failed
-    notify(f"6-month report: {len(found)} found, {closed} closed, {len(matches)} matches, {sent} sent, "
+    notify(f"45-day report: {len(found)} found, {closed} closed, {len(matches)} matches, {sent} sent, "
            f"{failed} reviews failed. About {left} still to check" + (" (run again to continue)." if left else ".")
            + f"\n{extra}\n" + "\n".join(report))
 

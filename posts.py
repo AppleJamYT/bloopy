@@ -1,6 +1,6 @@
 """Finds hiring posts and vacancy pages, and checks favourite brands."""
 import datetime, hashlib, json, os, re, time, urllib.error, urllib.parse, urllib.request
-from prefs import BRANDS, BRAND_ROTATION, BRAND_QUERIES, CITIES, EXPORT, JOB_QUERIES, MAX_AGE_DAYS, MODEL_CALL, blocked, names, plain
+from prefs import BRANDS, BRAND_ROTATION, BRAND_QUERIES, CITIES, EXPORT, JOB_QUERIES, MAX_AGE_DAYS, MODEL_CALL, UNPAID, blocked, names, plain
 
 HIRING = (r"hiring|vacanc|we.?re looking|looking for (a|an)\b|join (our|the) team|job opening|open position|"
           r"apply (now|here|at|to)|send (your )?(cv|resume|portfolio)|intern(ship)? (opportunit|opening|position)")
@@ -99,7 +99,7 @@ def wanted(r):
     hiring = HIRING + (r"|\bjobs?\b|\bintern" if board(urllib.parse.urlparse(url).netloc.lower()) else "")
     return bool(re.search(hiring, t) and re.search(FASHION, t)
                 and not blocked(f"{title} {urllib.parse.urlparse(url).path}") and not re.search(OFF_TOPIC, f"{title} {url.lower()}") and not re.search(EXPORT, t)
-                and not re.search(MODEL_CALL, t) and re.search(INDIA, f"{t} {url.lower()}"))
+                and not re.search(MODEL_CALL, t) and not re.search(UNPAID, t) and re.search(INDIA, f"{t} {url.lower()}"))
 
 def site_posts(days, errors):
     out = []

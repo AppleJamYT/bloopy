@@ -2925,5 +2925,8 @@
   "gap": "Minimal information provided in the job description to assess specific requirements.",
   "gap_years": 0,
   "rating": 6
+ },
+ "meta:brands": {
+  "next": ""
  }
 }

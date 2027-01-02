@@ -1,7 +1,7 @@
 import datetime, hashlib, itertools, json, os, re, time, urllib.parse
 import save_jobs
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from common import ask, telegram
+from common import ask, note, problem_summary, problems, telegram
 from make_cv import send_file
 from posts import find
 from prefs import (BRANDS, CITIES, CURRENT_PAY, EXPORT, MAX_AGE_DAYS, TYPE_NAMES, blocked, brand_tier, city_rank,
@@ -65,6 +65,7 @@ def brand_site(site):
             except Exception as e:
                 streak += 1
                 errors.append(f"{name}: {e}"[:150])
+                note(site, e)
                 if streak == 3:
                     return found, errors
             time.sleep(3)
@@ -80,7 +81,8 @@ def check_brands(jobs):
             try:
                 items, errors = task.result()
             except Exception as e:
-                report.append(f"{site}: crashed ({e})"[:150])
+                report.append(f"{site}: crashed")
+                note(site, e)
                 continue
             found.update(items)
             report.append(f"{site}: {len(items)} brand listings, {len(errors)} errors")
@@ -121,6 +123,7 @@ def search_site(site, hours, wanted):
             except Exception as e:
                 streak += 1
                 errors.append(f"{place}/{term}: {e}"[:200])
+                note(site, e)
                 print("Failed:", site, errors[-1])
                 if streak == 3:
                     return found, errors
@@ -138,9 +141,10 @@ def search(hours=72, wanted=10):
                 jobs, errors = task.result()
                 by_site[site] = list(jobs.items())
                 report.append(f"{site}: {len(jobs)} jobs, {len(errors)} errors"
-                              + (f" ({errors[-1][:80]})" if errors else ""))
+                              )
             except Exception as e:
-                report.append(f"{site}: crashed ({e})"[:150])
+                report.append(f"{site}: crashed")
+                note(site, e)
     # take one from each site in turn, so a fast site can't use up the whole review limit
     found = {}
     for row in itertools.zip_longest(*(by_site.get(s, []) for s in SITES)):
@@ -160,6 +164,7 @@ def notify(text_):
             ok = True
         except Exception as e:
             print("Telegram failed:", e)
+            note("Telegram", e)
     return ok
 
 def send_job(key, job):
@@ -175,6 +180,7 @@ def send_job(key, job):
             ok = True
         except Exception as e:
             print("Telegram failed:", e)
+            note("Telegram", e)
     time.sleep(1.5)
     return ok
 
@@ -263,6 +269,8 @@ POSTS:
             verdicts = {int(r["id"]): r["ok"] is True for r in answer["results"]}
         except Exception as e:
             print("Post check failed:", e)
+            if not isinstance(e, RuntimeError):  # AI outages are already counted
+                note("post check", e)
             verdicts = {}
         for n, k in enumerate(batch):
             if n not in verdicts:
@@ -280,7 +288,7 @@ def send_posts(jobs, days, **what):
     total = len(found)
     found = check_posts(found, jobs)
     items = sorted(found.items(), key=lambda x: x[1]["group"])
-    problems = f" Problems: {len(errors)} ({errors[-1][:300]})" if errors else ""
+    trouble = f" Problems: {len(errors)}" if errors else ""
     if items:
         lines = [f"{p['group']} · {urllib.parse.urlparse(p['url']).netloc.removeprefix('www.')}\n{p['title'][:100]}\n{p['url']}"
                  for _, p in items]
@@ -300,12 +308,13 @@ def send_posts(jobs, days, **what):
                     ok = True
                 except Exception as e:
                     print("Telegram failed:", e)
+                    note("Telegram", e)
             if ok:
                 delivered = delivered + items[shown:]
         for key, p in delivered:
             jobs[key] = {"seen": str(datetime.date.today()), "url": p["url"]}
     save(jobs)
-    return f"Posts and pages: {len(found)} passed the check, {total - len(found)} rejected.{problems}"
+    return f"Posts and pages: {len(found)} passed the check, {total - len(found)} rejected.{trouble}"
 
 def load():
     try:
@@ -323,6 +332,7 @@ def publish():
         save_jobs.push()
     except Exception as e:
         print("Could not save to GitHub:", e)
+        note("GitHub save", e)
 
 def save(jobs):
     with open("jobs.tmp", "w") as f:
@@ -349,6 +359,8 @@ def review_all(items, cv, jobs):
         except Exception as e:
             failed, streak = failed + 1, streak + 1
             print("Review failed:", job["title"], e)
+            if not isinstance(e, RuntimeError):
+                note("job review", e)
             if streak == 5:
                 break
         time.sleep(6)
@@ -412,8 +424,13 @@ def run(fn):
     try:
         fn()
     except Exception as e:
-        notify(f"The job search stopped: {type(e).__name__}: {e}")
+        notify(f"The job search stopped: {type(e).__name__}: {e}"[:600])
         raise
+    finally:
+        summary = problem_summary()
+        if summary:
+            notify(summary)
+        problems.clear()
 
 if __name__ == "__main__":
     run(main)

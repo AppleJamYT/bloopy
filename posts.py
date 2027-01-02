@@ -1,6 +1,7 @@
 """Finds hiring posts and vacancy pages, and checks favourite brands."""
 import datetime, hashlib, json, os, re, time, urllib.error, urllib.parse, urllib.request
 from prefs import BRANDS, BRAND_ROTATION, BRAND_QUERIES, CITIES, EXPORT, JOB_QUERIES, MAX_AGE_DAYS, MODEL_CALL, UNPAID, blocked, names, plain
+from common import note
 
 HIRING = (r"hiring|vacanc|we.?re looking|looking for (a|an)\b|join (our|the) team|job opening|open position|"
           r"apply (now|here|at|to)|send (your )?(cv|resume|portfolio)|intern(ship)? (opportunit|opening|position)")
@@ -20,6 +21,7 @@ def web(query, days, errors):
     except Exception as e:
         if "no results" not in str(e).lower():
             errors.append(str(e)[:100])
+            note("web search", e)
         return []
     finally:
         time.sleep(3)
@@ -109,30 +111,40 @@ def site_posts(days, errors):
         out += [item(r, "Posts and vacancy pages") for r in web(q, days, errors) if wanted(r)]
     return out
 
-BRAND_SITES = ["linkedin.com", "facebook.com", "instagram.com", *JOB_BOARDS,
-               None]  # None = the whole web, including the brand's own careers page
+# three searches per brand, each covering several sites, to avoid being blocked
+BRAND_SEARCHES = [
+    "hiring designer India",
+    "hiring designer (site:instagram.com OR site:linkedin.com OR site:facebook.com)",
+    "jobs careers (site:apna.co OR site:foundit.in OR site:shine.com OR site:internshala.com OR site:workindia.in)",
+]
+PAUSE_SECONDS, MAX_PAUSES = 300, 3
 
-def brand_search(days, errors):
-    """Every favourite brand on every site. Stops if the search keeps failing."""
-    out, streak = [], 0
-    for tier, brands in enumerate(BRANDS, 1):
-        for number, (handle, extra) in enumerate(brands.items()):
-            if tier > 1 and (number - datetime.date.today().toordinal()) % BRAND_ROTATION:
-                continue
-            name = extra[0] if extra else handle
-            for site in BRAND_SITES:
-                before = len(errors)
-                query = f'"{name}" hiring designer' + (f" site:{site}" if site else " India")
-                for r in web(query, days, errors):
-                    t = plain(f"{r.get('title', '')} {r.get('href', '')}")
-                    if wanted(r) and any(n in t for n in names(handle, extra)):
-                        out.append(item(r, f"Favourite brands (preference {tier})"))
-                streak = streak + 1 if len(errors) > before else 0
-                if streak in (5, 10):
-                    time.sleep(300)
-                if streak == 15:
-                    errors.append(f"Brand search stopped at {name} after 15 failures in a row")
+def brand_search(days, errors, state):
+    """Every favourite brand. Pauses when refused; brands missed last time go first."""
+    todo = [(tier, number, handle, extra) for tier, brands in enumerate(BRANDS, 1)
+            for number, (handle, extra) in enumerate(brands.items())
+            if tier == 1 or not (number - datetime.date.today().toordinal()) % BRAND_ROTATION]
+    start = next((i for i, t in enumerate(todo) if t[2] == state.get("next")), 0)
+    todo = todo[start:] + todo[:start]
+    state["next"] = ""
+    out, streak, pauses = [], 0, 0
+    for done, (tier, _, handle, extra) in enumerate(todo):
+        name = extra[0] if extra else handle
+        for words in BRAND_SEARCHES:
+            before = len(errors)
+            for r in web(f'"{name}" {words}', days, errors):
+                t = plain(f"{r.get('title', '')} {r.get('href', '')}")
+                if wanted(r) and any(n in t for n in names(handle, extra)):
+                    out.append(item(r, f"Favourite brands (preference {tier})"))
+            streak = streak + 1 if len(errors) > before else 0
+            if streak == 5:
+                if pauses == MAX_PAUSES:
+                    state["next"] = handle
+                    errors.append(f"Brand search: {len(todo) - done} brands left, they go first next run")
+                    note("web search", f"{len(todo) - done} brands not searched")
                     return out
+                pauses, streak = pauses + 1, 0
+                time.sleep(PAUSE_SECONDS)
     return out
 
 def instagram(days, errors):
@@ -174,7 +186,7 @@ def find(jobs, days, discover=False, brands=True, general=True):
     """Items not sent before, and a list of problems."""
     errors, found = [], []
     if brands:
-        found += instagram(days, errors) + brand_search(days, errors)
+        found += instagram(days, errors) + brand_search(days, errors, jobs.setdefault("meta:brands", {}))
     if general:
         found += site_posts(days, errors)
     if discover:

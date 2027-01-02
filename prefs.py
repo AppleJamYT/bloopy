@@ -65,7 +65,7 @@ NOT_CLOTHING_COMPANY = r"eye ?wear|\bbags\b|handbag|foot ?wear|\bshoes\b|luggage
 UNPAID = r"(?<!not )(?<!not an )\bunpaid\b|\bno stipend|without (a |any )?stipend|stipend\s*[:\-]?\s*(nil|none)\b"
 
 def blocked(title, company="", description=""):
-    t, c = title.lower(), company.lower()
+    t, c = (re.sub(r"[-_/]+", " ", x.lower()) for x in (title, company))
     return bool(re.search(SKIP_ROLES, t)
                 or re.search(SKIP_COMPANIES, f"{c} {t}")
                 or (re.search(NOT_CLOTHING, t) and not re.search(CLOTHING, t))

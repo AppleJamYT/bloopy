@@ -2928,5 +2928,47 @@
  },
  "meta:brands": {
   "next": ""
+ },
+ "582a96217dd2": {
+  "seen": "2027-01-02",
+  "sig": "textile design associate|pktextiles|bangalore"
+ },
+ "5f88bdbe1385": {
+  "seen": "2027-01-02",
+  "sig": "facade designer|besconsultants|mumbai"
+ },
+ "80e7bdc0c7c2": {
+  "seen": "2027-01-02",
+  "sig": "media graphics design analyst|accenturein|bangalore"
+ },
+ "a64e451d12ae": {
+  "seen": "2027-01-02",
+  "sig": "media graphics design associate|accenturein|bangalore"
+ },
+ "d9d0cfb07e32": {
+  "seen": "2027-01-02",
+  "sig": "motion brand designer|origin|bangalore"
+ },
+ "8ffe44e0b31a": {
+  "seen": "2027-01-02",
+  "sig": "fashion design intern|pnraosuits|bangalore"
+ },
+ "78cff044c1fd": {
+  "title": "Fashion Designer",
+  "url": "https://in.indeed.com/viewjob?jk=e0c25589a6e918ba",
+  "company": "T2B APPAREL PRIVATE LIMITED",
+  "location": "UP, India",
+  "posted": "2027-01-02",
+  "pay": 50000,
+  "description": "We are looking for a creative and experienced Fashion Designer with strong knowledge of women's ethnic wear and garment manufacturing.\n\nThe candidate should be capable of developing new styles, understanding fashion trends, fabric selection, sourcing, and coordinating with the production team.\n\nKey Responsibilities\n\n* Design new styles in women's wear, including Kurtis, Short Kurtis, Dresses, Co-Ord Sets and other ethnic wear.\n* Research current fashion trends and develop new design concepts.\n* Identify and source suitable fabrics, prints, colors and accessories.\n* Create design sketches, mood boards and technical specifications.\n* Develop samples and coordinate with pattern masters and sampling teams.\n* Have strong knowledge of different fabrics, garment construction and silhouettes.\n* Coordinate with production and merchandising teams for design execution.\n* Work on seasonal collections and new product development.\n\nRequired Skills\n\n* 2\u20135 years of experience in women's wear fashion designing.\n* Strong knowledge of fabrics, prints, embroidery and garment construction.\n* Knowledge of fabric sourcing and market trends.\n* Ability to develop new designs independently.\n* Knowledge of CorelDraw, Adobe Illustrator or Photoshop will be an advantage.\n* Experience in garment manufacturing will be preferred.\n\nPay: \u20b99,500.00 - \u20b950,000.00 per month\n\nWork Location: In person",
+  "sig": "fashion designer|t2bapparel|up",
+  "type": "other",
+  "city": "UP",
+  "role": "Fashion Designer",
+  "comment": "The candidate has relevant technical skills in garment construction and design but lacks the multi-year professional experience specified in the listing. The employer is a manufacturing entity, which aligns with her current design background.",
+  "fits": "Matches current salary expectations and technical design expertise in garment construction.",
+  "gap": "Lacks the required 2-5 years of professional industry experience in ethnic womenswear.",
+  "gap_years": 2,
+  "rating": 7
  }
 }
